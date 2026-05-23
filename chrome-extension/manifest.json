@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Wikipedia Policy Verifier",
+  "short_name": "Wiki Verifier",
+  "version": "1.0.0",
+  "description": "Verify any Wikipedia article for NPOV, verifiability, originality, notability, and copyright compliance using Google Gemini AI.",
+  "minimum_chrome_version": "102",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.wikipedia.org/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Wikipedia Policy Verifier",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

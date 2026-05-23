@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Privacy Policy — Wikipedia Policy Verifier</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1.5rem; color: #2d3748; line-height: 1.7; }
+    h1 { color: #2b6cb0; margin-bottom: .5rem; }
+    h2 { color: #4a5568; margin: 2rem 0 .5rem; font-size: 1rem; }
+    p, li { font-size: .95rem; margin-bottom: .75rem; }
+    ul { padding-left: 1.5rem; }
+    .updated { color: #718096; font-size: .85rem; margin-bottom: 2rem; }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy</h1>
+  <p class="updated">Last updated: 2026-05-23</p>
+
+  <p>Wikipedia Policy Verifier ("the Extension") is committed to protecting your privacy. This policy explains what data is collected, how it is used, and how it is stored.</p>
+
+  <h2>Data We Collect</h2>
+  <ul>
+    <li><strong>Google Gemini API Key</strong> — entered by you in the Settings page. Stored locally in Chrome's <code>chrome.storage.sync</code>, which may sync across your signed-in Chrome devices.</li>
+    <li><strong>Wikipedia article text</strong> — the text of the article you choose to analyze is sent to Google's Gemini API to perform policy checks. This data is not stored by the Extension after the analysis session ends.</li>
+  </ul>
+
+  <h2>Data We Do NOT Collect</h2>
+  <ul>
+    <li>We do not collect any personally identifiable information.</li>
+    <li>We do not use analytics or tracking of any kind.</li>
+    <li>We do not have any backend server — all processing happens between your browser, Wikipedia, and Google Gemini.</li>
+  </ul>
+
+  <h2>Third-Party Services</h2>
+  <ul>
+    <li><strong>Wikipedia API</strong> (<code>en.wikipedia.org</code>) — used to fetch article content and metadata. Subject to the <a href="https://en.wikipedia.org/wiki/Wikipedia:Terms_of_use" target="_blank">Wikimedia Terms of Use</a>.</li>
+    <li><strong>Google Gemini API</strong> (<code>generativelanguage.googleapis.com</code>) — Wikipedia article text is sent to Google for AI analysis using your API key. Subject to <a href="https://policies.google.com/privacy" target="_blank">Google's Privacy Policy</a>.</li>
+  </ul>
+
+  <h2>Data Retention</h2>
+  <p>Analysis results are stored temporarily in <code>chrome.storage.session</code> and are automatically cleared when you close your browser. Your API key persists in <code>chrome.storage.sync</code> until you delete it from the Settings page.</p>
+
+  <h2>Your Rights</h2>
+  <p>You can delete your API key at any time via the extension's Settings page. Uninstalling the extension removes all stored data.</p>
+
+  <h2>Contact</h2>
+  <p>For questions about this privacy policy, please open an issue on the project's GitHub repository.</p>
+</body>
+</html>

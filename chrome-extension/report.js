@@ -1,0 +1,207 @@
+function escapeHtml(str) {
+  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+const POLICY_LABELS = {
+  neutral_point_of_view: 'NPOV',
+  verifiability: 'Verifiability',
+  no_original_research: 'No Original Research',
+  notability: 'Notability',
+  copyright: 'Copyright'
+};
+
+function scoreColor(s) {
+  return s < 5 ? '#e53e3e' : s < 8 ? '#d69e2e' : '#38a169';
+}
+
+function grade(s) {
+  if (s >= 9) return 'A+ — Excellent';
+  if (s >= 8) return 'A — Very Good';
+  if (s >= 7) return 'B — Good';
+  if (s >= 6) return 'C — Satisfactory';
+  if (s >= 5) return 'D — Poor';
+  return 'F — Failing';
+}
+
+function wikiLink(title) {
+  const slug = encodeURIComponent(title.replace(/ /g, '_'));
+  return `https://en.wikipedia.org/wiki/${slug}`;
+}
+
+function wikiApiLink(title) {
+  const slug = encodeURIComponent(title.replace(/ /g, '_'));
+  return `https://en.wikipedia.org/w/api.php?action=parse&page=${slug}&format=json&prop=text`;
+}
+
+function renderReport(data) {
+  const { title, overallScore, policyResults, sections, externalLinksCount, completedAt } = data;
+
+  const ts = completedAt ? new Date(completedAt).toLocaleString() : new Date().toLocaleString();
+
+  document.getElementById('page-header').innerHTML = `
+    <h1>Wikipedia Verification Report</h1>
+    <p>Article: <strong>${escapeHtml(title)}</strong> &nbsp;&middot;&nbsp; ${ts}</p>
+    <p style="margin-top:.5rem;font-size:.85rem;opacity:.85">
+      <a href="${wikiLink(title)}" target="_blank">Wikipedia Article</a>
+      &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+      <a href="${wikiApiLink(title)}" target="_blank">Wikipedia API Source</a>
+    </p>`;
+
+  const color = scoreColor(overallScore);
+
+  const policyRows = Object.entries(policyResults).map(([key, r]) => {
+    const label = POLICY_LABELS[key] || key;
+    const s = r.score ?? 0;
+    const c = scoreColor(s);
+    return `<tr>
+      <td>${label}</td>
+      <td>
+        <div style="background:#e2e8f0;border-radius:4px;height:14px;width:100%">
+          <div style="background:${c};width:${s * 10}%;height:14px;border-radius:4px"></div>
+        </div>
+      </td>
+      <td style="color:${c};font-weight:600;white-space:nowrap">${s}/10</td>
+    </tr>`;
+  }).join('');
+
+  let issuesHtml = '';
+  for (const [key, r] of Object.entries(policyResults)) {
+    for (const issue of r.issues || []) {
+      if (issue?.trim()) {
+        issuesHtml += `<li><span class="tag">${escapeHtml(POLICY_LABELS[key] || key)}</span>${escapeHtml(issue.trim())}</li>`;
+      }
+    }
+  }
+  if (!issuesHtml) issuesHtml = '<li style="color:#718096">No significant issues found.</li>';
+
+  let recsHtml = '';
+  for (const [key, r] of Object.entries(policyResults)) {
+    const rec = (r.recommendations || '').trim();
+    if (rec) recsHtml += `<li><strong>${escapeHtml(POLICY_LABELS[key] || key)}:</strong> ${escapeHtml(rec)}</li>`;
+  }
+
+  const sectionList = (sections || []).slice(0, 10)
+    .map(s => `<li>${escapeHtml(s)}</li>`).join('');
+
+  const linkResults = data.linkResults || {};
+  const totalLinks = externalLinksCount || 0;
+  const checkedLinks = Object.keys(linkResults);
+  const reachable   = checkedLinks.filter(u => linkResults[u] === 'reachable').length;
+  const unreachable = checkedLinks.filter(u => linkResults[u] === 'unreachable');
+  const timedOut    = checkedLinks.filter(u => linkResults[u] === 'timeout').length;
+  const notChecked  = totalLinks - checkedLinks.length;
+
+  const brokenRows = unreachable.map(url =>
+    `<tr>
+      <td style="word-break:break-all;font-size:.8rem">${escapeHtml(url)}</td>
+      <td style="color:#e53e3e;white-space:nowrap;font-weight:600">Unreachable</td>
+    </tr>`
+  ).join('');
+
+  const linksCard = checkedLinks.length === 0 ? '' : `
+    <div class="card">
+      <h2>Links Analysis</h2>
+      <div style="margin-bottom:1rem">
+        <span class="stat"><strong style="color:#38a169">${reachable}</strong> Reachable</span>
+        <span class="stat"><strong style="color:#e53e3e">${unreachable.length}</strong> Unreachable</span>
+        ${timedOut ? `<span class="stat"><strong style="color:#d69e2e">${timedOut}</strong> Timeout</span>` : ''}
+        ${notChecked ? `<span class="stat"><strong style="color:#a0aec0">${notChecked}</strong> Not checked</span>` : ''}
+      </div>
+      ${brokenRows ? `
+        <table>
+          <thead><tr><th>URL</th><th>Status</th></tr></thead>
+          <tbody>${brokenRows}</tbody>
+        </table>` : '<p style="color:#718096;font-size:.9rem">All checked links appear reachable.</p>'}
+    </div>`;
+
+  document.getElementById('main').innerHTML = `
+    <div class="card">
+      <h2>Overall Compliance</h2>
+      <div class="score-banner">
+        <div class="score-circle" style="background:${color}">
+          <span class="num">${overallScore.toFixed(1)}</span>
+          <span class="denom">/ 10</span>
+        </div>
+        <div>
+          <div style="font-size:1.1rem;font-weight:600;color:${color}">${grade(overallScore)}</div>
+          <p style="color:#718096;font-size:.9rem;margin-top:.25rem">
+            Averaged across ${Object.keys(policyResults).length} policy checks
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Policy Breakdown</h2>
+      <table>
+        <thead><tr><th>Policy</th><th>Score</th><th>Rating</th></tr></thead>
+        <tbody>${policyRows}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Issues Identified</h2>
+      <ul>${issuesHtml}</ul>
+    </div>
+
+    <div class="card">
+      <h2>Recommendations</h2>
+      <ul>${recsHtml || '<li style="color:#718096">No specific recommendations.</li>'}</ul>
+    </div>
+
+    <div class="card">
+      <h2>Content Summary</h2>
+      <span class="stat"><strong>${(sections || []).length}</strong> Sections</span>
+      <span class="stat"><strong>${totalLinks}</strong> External Links</span>
+      ${sectionList ? `<ul style="margin-top:1rem">${sectionList}</ul>` : ''}
+    </div>
+
+    ${linksCard}`;
+}
+
+function renderError(data) {
+  document.getElementById('page-header').innerHTML = `
+    <h1>Wikipedia Verification Report</h1>
+    <p>Analysis failed${data.title ? ` — ${data.title}` : ''}</p>`;
+
+  document.getElementById('main').innerHTML = `
+    <div class="card error-card">
+      <h2>Analysis Failed</h2>
+      <p>${escapeHtml(data.error || 'An unknown error occurred.')}</p>
+      ${(data.error || '').includes('API key')
+        ? `<p style="margin-top:1rem"><a href="#" id="openSettingsLink">Open Settings →</a></p>`
+        : ''}
+    </div>`;
+}
+
+function handleData(data) {
+  if (!data) return;
+  if (data.status === 'complete') renderReport(data);
+  else if (data.status === 'error') {
+    renderError(data);
+    document.getElementById('openSettingsLink')?.addEventListener('click', e => {
+      e.preventDefault();
+      chrome.runtime.openOptionsPage();
+    });
+  }
+}
+
+// Listen for storage updates (fires when background.js writes results)
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes.latest_analysis) {
+    handleData(changes.latest_analysis.newValue);
+  }
+});
+
+// Read whatever is already in storage (handles race where analysis finished before page loaded)
+function checkStorage(retries = 8) {
+  chrome.storage.session.get('latest_analysis', ({ latest_analysis }) => {
+    if (latest_analysis?.status === 'complete' || latest_analysis?.status === 'error') {
+      handleData(latest_analysis);
+    } else if (retries > 0) {
+      setTimeout(() => checkStorage(retries - 1), 400);
+    }
+  });
+}
+
+checkStorage();

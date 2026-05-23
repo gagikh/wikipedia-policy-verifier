@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Wikipedia Verification Report</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f7fafc; color: #2d3748; line-height: 1.6; }
+
+    header { background: #2b6cb0; color: #fff; padding: 2rem; }
+    header h1 { font-size: 1.6rem; margin-bottom: .3rem; }
+    header p { opacity: .85; font-size: .9rem; }
+    header a { color: #bee3f8; text-decoration: none; }
+    header a:hover { text-decoration: underline; }
+
+    main { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+
+    .card {
+      background: #fff; border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.1);
+      padding: 1.5rem; margin-bottom: 1.5rem;
+    }
+    .card h2 {
+      font-size: 1.05rem; margin-bottom: 1rem;
+      color: #2b6cb0; border-bottom: 2px solid #ebf8ff; padding-bottom: .5rem;
+    }
+
+    /* Score */
+    .score-banner { display: flex; align-items: center; gap: 1.5rem; }
+    .score-circle {
+      width: 88px; height: 88px; border-radius: 50%;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      color: #fff; flex-shrink: 0;
+    }
+    .score-circle .num { font-size: 1.8rem; font-weight: 700; line-height: 1; }
+    .score-circle .denom { font-size: .75rem; opacity: .85; }
+
+    /* Table */
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th { text-align: left; padding: .5rem; background: #ebf8ff; color: #2b6cb0; }
+    td { padding: .5rem; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+
+    /* Lists */
+    ul { list-style: none; padding: 0; }
+    ul li { padding: .4rem 0; border-bottom: 1px solid #f0f4f8; font-size: .9rem; }
+    ul li:last-child { border: none; }
+    .tag {
+      display: inline-block; background: #ebf8ff; color: #2b6cb0;
+      border-radius: 3px; padding: 1px 6px; font-size: .75rem; margin-right: .4rem;
+    }
+    .stat { display: inline-block; margin-right: 2rem; font-size: .95rem; }
+    .stat strong { font-size: 1.3rem; display: block; }
+
+    /* Loading */
+    .loading-wrap { text-align: center; padding: 4rem 1rem; }
+    .spinner-big {
+      width: 56px; height: 56px;
+      border: 4px solid #e2e8f0; border-top-color: #2b6cb0;
+      border-radius: 50%; animation: spin .8s linear infinite;
+      margin: 0 auto 1.5rem;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-title { font-size: 1.1rem; color: #4a5568; margin-bottom: .4rem; }
+    .loading-sub { font-size: .9rem; color: #718096; }
+
+    /* Error */
+    .error-card { background: #fff5f5; border: 1px solid #fed7d7; }
+    .error-card h2 { color: #c53030; border-color: #fed7d7; }
+
+    footer { text-align: center; padding: 2rem; color: #a0aec0; font-size: .8rem; }
+  </style>
+</head>
+<body>
+  <header id="page-header">
+    <h1>Wikipedia Verification Report</h1>
+    <p id="header-sub">Analyzing article…</p>
+  </header>
+
+  <main id="main">
+    <div class="card">
+      <div class="loading-wrap">
+        <div class="spinner-big"></div>
+        <div class="loading-title">Running AI policy analysis…</div>
+        <div class="loading-sub">Fetching Wikipedia content, checking external links, and running 5 AI policy checks</div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    Wikipedia Policy Verifier &mdash; Powered by Google Gemini AI<br>
+    <span style="font-size:.75rem">⚠ AI-generated results may not be fully accurate. Always verify important findings manually.</span>
+  </footer>
+  <script src="report.js"></script>
+</body>
+</html>

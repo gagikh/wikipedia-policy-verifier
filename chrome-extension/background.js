@@ -1,0 +1,189 @@
+const WIKI_API_BASE = 'https://{lang}.wikipedia.org/w/api.php';
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+
+const POLICIES = {
+  neutral_point_of_view: {
+    name: 'Neutral Point of View (NPOV)',
+    description: 'All content must be written from a neutral point of view, representing significant views fairly, proportionately, and without bias.',
+    checkPrompt: `Evaluate the following Wikipedia article text for neutrality (NPOV).
+Look for: promotional language, loaded or biased terms, undue weight on fringe views, POV-pushing, editorializing.
+Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  },
+  verifiability: {
+    name: 'Verifiability',
+    description: 'All material must be attributable to a reliable, published source.',
+    checkPrompt: `Evaluate the following Wikipedia article text for verifiability.
+Look for: unsourced claims, uncited challenged statements, quotations without attribution, missing citation tags.
+Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  },
+  no_original_research: {
+    name: 'No Original Research (NOR)',
+    description: 'Wikipedia does not publish original thought. All material must be attributable to a reliable, published source.',
+    checkPrompt: `Evaluate the following Wikipedia article text for original research.
+Look for: novel analysis or synthesis, personal opinions, speculative statements, new conclusions from combining sources.
+Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  },
+  notability: {
+    name: 'Notability',
+    description: 'The topic should have received significant coverage in reliable sources independent of the subject.',
+    checkPrompt: `Evaluate the following Wikipedia article text for notability.
+Look for: evidence of significant independent coverage, AfD survival likelihood, promotional or autobiographical content.
+Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  },
+  copyright: {
+    name: 'Copyright Compliance',
+    description: 'Content must not violate copyright. Text must be original or properly attributed.',
+    checkPrompt: `Evaluate the following Wikipedia article text for copyright issues.
+Look for: close paraphrasing, direct copying without attribution, excessive quotation.
+Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  }
+};
+
+function getSettings() {
+  return new Promise(resolve =>
+    chrome.storage.sync.get(['googleApiKey', 'geminiModel'], d =>
+      resolve({ apiKey: d.googleApiKey || '', model: d.geminiModel || DEFAULT_MODEL })
+    )
+  );
+}
+
+function saveAnalysis(data) {
+  return new Promise(resolve => chrome.storage.session.set({ latest_analysis: data }, resolve));
+}
+
+async function fetchWikipediaData(title, lang = 'en') {
+  const apiUrl = WIKI_API_BASE.replace('{lang}', lang);
+  const params = t => new URLSearchParams({ format: 'json', origin: '*', ...t }).toString();
+
+  const [textResp, parseResp] = await Promise.all([
+    fetch(`${apiUrl}?${params({ action: 'query', titles: title, prop: 'extracts', explaintext: 'true' })}`),
+    fetch(`${apiUrl}?${params({ action: 'parse', page: title, prop: 'sections|externallinks' })}`)
+  ]);
+
+  const [textData, parseData] = await Promise.all([textResp.json(), parseResp.json()]);
+
+  const page = Object.values(textData.query?.pages || {})[0] || {};
+
+  return {
+    text: page.extract || '',
+    sections: (parseData.parse?.sections || []).map(s => s.line),
+    externalLinks: parseData.parse?.externallinks || []
+  };
+}
+
+async function callGemini(apiKey, model, systemInstruction, userContent) {
+  const resp = await fetch(`${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents: [{ role: 'user', parts: [{ text: userContent }] }],
+      generationConfig: { temperature: 0.3, responseMimeType: 'application/json' }
+    })
+  });
+
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error?.message || `Gemini API error (HTTP ${resp.status})`);
+
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+  return JSON.parse(text);
+}
+
+function buildSystemPrompt(policy) {
+  return `You are a Wikipedia policy expert. Evaluate Wikipedia articles for compliance with the ${policy.name} policy.
+
+${policy.description}
+
+Always respond in this exact JSON format (no extra text):
+{
+  "score": <integer 1-10>,
+  "issues": ["<specific issue>", ...],
+  "recommendations": "<concise recommendation>"
+}`;
+}
+
+function buildUserPrompt(policy, text) {
+  const truncated = text.length > 5000 ? text.slice(0, 5000) + '\n\n... (article truncated)' : text;
+  return `${policy.checkPrompt}\n\nArticle text:\n\n${truncated}`;
+}
+
+async function checkLink(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    await fetch(url, { method: 'HEAD', mode: 'no-cors', signal: controller.signal });
+    return 'reachable';
+  } catch (e) {
+    return e.name === 'AbortError' ? 'timeout' : 'unreachable';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkLinks(urls, limit = 30) {
+  const toCheck = urls.slice(0, limit);
+  const results = await Promise.all(toCheck.map(async url => [url, await checkLink(url)]));
+  return Object.fromEntries(results);
+}
+
+async function runAnalysis(title, tabUrl, lang = 'en') {
+  await saveAnalysis({ status: 'loading', title, tabUrl, lang, startedAt: Date.now() });
+
+  chrome.tabs.create({ url: chrome.runtime.getURL('report.html') });
+
+  const { apiKey, model } = await getSettings();
+
+  if (!apiKey) {
+    await saveAnalysis({ status: 'error', title, tabUrl, error: 'No API key configured. Open Settings to add your Google Gemini API key.' });
+    return;
+  }
+
+  try {
+    const wikiData = await fetchWikipediaData(title, lang);
+
+    if (!wikiData.text) {
+      await saveAnalysis({ status: 'error', title, tabUrl, error: `Could not fetch Wikipedia article "${title}". Make sure the page title is correct.` });
+      return;
+    }
+
+    const policyChecks = Object.entries(POLICIES).map(async ([key, policy]) => {
+      try {
+        const result = await callGemini(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
+        return [key, { ...result, success: true }];
+      } catch (e) {
+        return [key, { score: 0, issues: [`Check failed: ${e.message}`], recommendations: '', success: false }];
+      }
+    });
+
+    const [policyResults, linkResults] = await Promise.all([
+      Promise.all(policyChecks).then(Object.fromEntries),
+      checkLinks(wikiData.externalLinks)
+    ]);
+
+    const scores = Object.values(policyResults).map(r => r.score || 0);
+    const overallScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+
+    await saveAnalysis({
+      status: 'complete',
+      title,
+      tabUrl,
+      overallScore,
+      policyResults,
+      sections: wikiData.sections,
+      externalLinksCount: wikiData.externalLinks.length,
+      linkResults,
+      completedAt: Date.now()
+    });
+  } catch (e) {
+    await saveAnalysis({ status: 'error', title, tabUrl, error: e.message });
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.action === 'analyze') {
+    runAnalysis(msg.title, msg.tabUrl, msg.lang || 'en');
+    sendResponse({ ok: true });
+  }
+  return true;
+});
