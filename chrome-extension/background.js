@@ -137,57 +137,74 @@ async function checkLinks(urls, limit = 30) {
 
 async function runAnalysis(title, tabUrl, lang = 'en') {
   const policyKeys = Object.keys(POLICIES);
-  const totalSteps = policyKeys.length + 1; // AI checks + link check
+  // total steps: 1 wiki fetch + N policy checks + 1 link check
+  const total = policyKeys.length + 2;
 
-  const progress = { completed: 0, total: totalSteps, checks: {}, linksStatus: 'pending' };
-  for (const key of policyKeys) progress.checks[key] = 'pending';
+  const st = {
+    status: 'loading', title, tabUrl, lang,
+    startedAt: Date.now(),
+    progress: {
+      total,
+      completed: 0,
+      wikiStatus: 'running',
+      checks: Object.fromEntries(policyKeys.map(k => [k, 'pending'])),
+      linksStatus: 'pending'
+    },
+    policyResults: {},
+    linkResults: {}
+  };
 
-  await saveAnalysis({ status: 'loading', title, tabUrl, lang, startedAt: Date.now(), progress });
+  const save = () => saveAnalysis({
+    ...st,
+    progress: { ...st.progress, checks: { ...st.progress.checks } },
+    policyResults: { ...st.policyResults }
+  });
 
+  await save();
   chrome.tabs.create({ url: chrome.runtime.getURL('report.html') });
 
   const { apiKey, model } = await getSettings();
-
   if (!apiKey) {
     await saveAnalysis({ status: 'error', title, tabUrl, error: 'No API key configured. Open Settings to add your Google Gemini API key.' });
     return;
   }
 
   try {
+    // Step 1: fetch Wikipedia
     const wikiData = await fetchWikipediaData(title, lang);
-
     if (!wikiData.text) {
       await saveAnalysis({ status: 'error', title, tabUrl, error: `Could not fetch Wikipedia article "${title}". Make sure the page title is correct.` });
       return;
     }
+    st.progress.wikiStatus = 'done';
+    st.progress.completed++;
+    await save();
 
-    const policyResults = {};
-
+    // Steps 2+: AI checks + link check in parallel
     const policyChecks = policyKeys.map(async key => {
       const policy = POLICIES[key];
       try {
         const result = await callGemini(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
-        policyResults[key] = { ...result, success: true };
-        progress.checks[key] = 'done';
+        st.policyResults[key] = { ...result, success: true };
+        st.progress.checks[key] = 'done';
       } catch (e) {
-        policyResults[key] = { score: 0, issues: [`Check failed: ${e.message}`], recommendations: '', success: false };
-        progress.checks[key] = 'error';
+        st.policyResults[key] = { score: 0, issues: [`Check failed: ${e.message}`], recommendations: '', success: false };
+        st.progress.checks[key] = 'error';
       }
-      progress.completed++;
-      await saveAnalysis({ status: 'loading', title, tabUrl, lang, progress: { ...progress, checks: { ...progress.checks } }, policyResults: { ...policyResults } });
+      st.progress.completed++;
+      await save();
     });
 
     const linkCheckPromise = checkLinks(wikiData.externalLinks).then(async results => {
-      progress.linksStatus = 'done';
-      progress.completed++;
-      await saveAnalysis({ status: 'loading', title, tabUrl, lang, progress: { ...progress, checks: { ...progress.checks } }, policyResults: { ...policyResults }, linkResults: results });
+      st.linkResults = results;
+      st.progress.linksStatus = 'done';
+      st.progress.completed++;
+      await save();
       return results;
     });
 
-    const [, linkResults] = await Promise.all([
-      Promise.all(policyChecks),
-      linkCheckPromise
-    ]);
+    await Promise.all([...policyChecks, linkCheckPromise]);
+    const linkResults = st.linkResults;
 
     const scores = Object.values(policyResults).map(r => r.score || 0);
     const overallScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;

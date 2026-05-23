@@ -196,10 +196,10 @@ function renderError(data) {
 
 function renderProgress(data) {
   const { title, progress } = data;
-  const { completed = 0, total = 7, checks = {}, linksStatus = 'pending' } = progress || {};
+  const { completed = 0, total = 8, wikiStatus = 'running', checks = {}, linksStatus = 'pending' } = progress || {};
   const pct = total ? Math.round((completed / total) * 100) : 0;
 
-  const CHECK_LABELS = {
+  const STEP_LABELS = {
     neutral_point_of_view: 'Neutral Point of View (NPOV)',
     verifiability:         'Verifiability',
     no_original_research:  'No Original Research',
@@ -208,35 +208,44 @@ function renderProgress(data) {
     factual_accuracy:      'Factual Accuracy'
   };
 
-  const STATUS_ICON = { pending: '⏳', done: '✓', error: '✗' };
-  const STATUS_COLOR = { pending: '#a0aec0', done: '#38a169', error: '#e53e3e' };
-
-  const checkRows = Object.entries(CHECK_LABELS).map(([key, label]) => {
-    const s = checks[key] || 'pending';
-    return `<li style="color:${STATUS_COLOR[s]};padding:.35rem 0;font-size:.9rem;border-bottom:1px solid #f0f4f8">
-      <span style="display:inline-block;width:1.4rem">${STATUS_ICON[s]}</span>${label}
+  function stepHtml(label, status) {
+    const icon  = status === 'done'    ? '✓'
+                : status === 'error'   ? '✗'
+                : status === 'running' ? '↻'
+                : '○';
+    const color = status === 'done'    ? '#38a169'
+                : status === 'error'   ? '#e53e3e'
+                : status === 'running' ? '#2b6cb0'
+                : '#a0aec0';
+    const weight = (status === 'running') ? 'font-weight:600' : '';
+    return `<li style="display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:1px solid #f0f4f8;font-size:.9rem;color:${color};${weight}">
+      <span style="font-size:1rem;width:1.1rem;text-align:center;flex-shrink:0">${icon}</span>
+      <span>${label}</span>
     </li>`;
-  }).join('');
+  }
 
-  const linkIcon  = STATUS_ICON[linksStatus]  || '⏳';
-  const linkColor = STATUS_COLOR[linksStatus] || '#a0aec0';
+  // Wiki fetch is 'running' while active, 'done' once complete
+  const wikiStep    = stepHtml('Fetching Wikipedia content', wikiStatus);
+  const checkSteps  = Object.entries(STEP_LABELS).map(([key, label]) => stepHtml(label, checks[key] || 'pending')).join('');
+  const linkStep    = stepHtml('External link check', linksStatus === 'pending' && wikiStatus === 'done' ? 'running' : linksStatus);
 
   document.getElementById('page-header').innerHTML = `
     <h1>Wikipedia Verification Report</h1>
-    <p>Analyzing: <strong>${escapeHtml(title || '')}</strong></p>`;
+    <p>Analyzing: <strong>${escapeHtml(title || '…')}</strong></p>`;
 
   document.getElementById('main').innerHTML = `
     <div class="card">
-      <h2>Analysis in Progress</h2>
-      <div style="margin-bottom:.75rem;font-size:.9rem;color:#4a5568">${completed} of ${total} checks complete</div>
-      <div style="background:#e2e8f0;border-radius:6px;height:10px;width:100%;margin-bottom:1.25rem">
-        <div style="background:#2b6cb0;width:${pct}%;height:10px;border-radius:6px;transition:width .4s ease"></div>
+      <div style="text-align:center;padding:.5rem 0 1.5rem">
+        <div class="spinner-big"></div>
+        <p style="margin-top:.6rem;font-size:.85rem;color:#718096">${completed} of ${total} steps complete</p>
+        <div style="background:#e2e8f0;border-radius:6px;height:8px;width:100%;margin-top:.6rem">
+          <div style="background:#2b6cb0;width:${pct}%;height:8px;border-radius:6px;transition:width .5s ease"></div>
+        </div>
       </div>
       <ul style="list-style:none;padding:0">
-        ${checkRows}
-        <li style="color:${linkColor};padding:.35rem 0;font-size:.9rem">
-          <span style="display:inline-block;width:1.4rem">${linkIcon}</span>External Link Check
-        </li>
+        ${wikiStep}
+        ${checkSteps}
+        ${linkStep}
       </ul>
     </div>`;
 }
