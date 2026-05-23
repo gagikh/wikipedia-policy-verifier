@@ -80,6 +80,7 @@ async function fetchWikipediaData(title, lang = 'en') {
   };
 }
 
+
 async function callGemini(apiKey, model, systemInstruction, userContent) {
   const resp = await fetch(`${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`, {
     method: 'POST',
@@ -180,8 +181,16 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
     st.progress.completed++;
     await save();
 
-    // Steps 2+: AI checks + link check in parallel
-    const policyChecks = policyKeys.map(async key => {
+    // Link check runs concurrently; policy checks run sequentially to stay within API rate limits
+    const linkCheckPromise = checkLinks(wikiData.externalLinks).then(async results => {
+      st.linkResults = results;
+      st.progress.linksStatus = 'done';
+      st.progress.completed++;
+      await save();
+      return results;
+    });
+
+    for (const key of policyKeys) {
       const policy = POLICIES[key];
       try {
         const result = await callGemini(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
@@ -193,20 +202,12 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       }
       st.progress.completed++;
       await save();
-    });
+    }
 
-    const linkCheckPromise = checkLinks(wikiData.externalLinks).then(async results => {
-      st.linkResults = results;
-      st.progress.linksStatus = 'done';
-      st.progress.completed++;
-      await save();
-      return results;
-    });
-
-    await Promise.all([...policyChecks, linkCheckPromise]);
+    await linkCheckPromise;
     const linkResults = st.linkResults;
 
-    const scores = Object.values(policyResults).map(r => r.score || 0);
+    const scores = Object.values(st.policyResults).map(r => r.score || 0);
     const overallScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
 
     await saveAnalysis({
@@ -214,7 +215,7 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       title,
       tabUrl,
       overallScore,
-      policyResults,
+      policyResults: st.policyResults,
       sections: wikiData.sections,
       externalLinksCount: wikiData.externalLinks.length,
       linkResults,

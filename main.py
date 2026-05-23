@@ -241,7 +241,11 @@ class LinkChecker:
     def check_external_link(self, url: str) -> Tuple[int, str]:
         """Check if an external URL is reachable and return status."""
         try:
+            # Try HEAD request first for efficiency
             resp = self.session.head(url, timeout=self.timeout, allow_redirects=True)
+            # Some servers block HEAD but allow GET
+            if resp.status_code in [403, 405]:
+                resp = self.session.get(url, timeout=self.timeout, allow_redirects=True, stream=True)
             return resp.status_code, self._get_status_message(resp.status_code)
         except requests.exceptions.Timeout:
             return 408, "Timeout"
@@ -289,7 +293,7 @@ class LinkChecker:
 class AIVerifier:
     """Use AI to verify Wikipedia content against policies."""
 
-    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-2.5-flash"):
+    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-2.0-flash"):
         self.api_key = api_key or os.getenv('GOOGLE_API_KEY')
         if not self.api_key:
             raise ValueError(
@@ -352,6 +356,9 @@ Be concise and specific. Only include issues that you are confident about. Do no
     def _parse_ai_response(self, response_text: str, policy_key: str) -> Dict[str, Any]:
         """Parse and clean AI response."""
         try:
+            # Strip potential markdown code blocks
+            if "```json" in response_text:
+                response_text = response_text.split("```json")[1].split("```")[0].strip()
             data = json.loads(response_text)
             return {
                 "policy": policy_key,
@@ -706,7 +713,7 @@ class ReportGenerator:
 
 def verify_wikipedia_page(article_title: str, output_format: str = "text",
                           check_all_links: bool = True, use_ai: bool = True,
-                          ai_model: str = "gpt-4o-mini") -> int:
+                          ai_model: str = "gemini-2.0-flash") -> int:
     """
     Verify a Wikipedia page for compliance, links, and content.
 
@@ -816,8 +823,8 @@ def main():
                         help="Disable AI verification")
     parser.add_argument("--no-links", action="store_true",
                         help="Disable external link checking")
-    parser.add_argument("--model", default="gemini-2.5-flash",
-                        help="Gemini model to use (default: gemini-2.5-flash)")
+    parser.add_argument("--model", default="gemini-2.0-flash",
+                        help="Gemini model to use (default: gemini-2.0-flash)")
 
     args = parser.parse_args()
 

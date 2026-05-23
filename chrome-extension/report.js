@@ -108,6 +108,13 @@ function renderReport(data) {
   const unreachable = checkedLinks.filter(u => linkResults[u] === 'unreachable');
   const timedOut    = checkedLinks.filter(u => linkResults[u] === 'timeout').length;
   const notChecked  = totalLinks - checkedLinks.length;
+  const checkedUrls = Object.keys(linkResults);
+  
+  // Helper to normalize status from Python object or raw string
+  const getStatus = (url) => {
+    const res = linkResults[url];
+    return typeof res === 'object' ? (res.status_code === 200 ? 'reachable' : 'unreachable') : res;
+  };
 
   const brokenRows = unreachable.map(url =>
     `<tr>
