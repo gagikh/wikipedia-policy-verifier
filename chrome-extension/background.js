@@ -37,6 +37,14 @@ Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations"
     checkPrompt: `Evaluate the following Wikipedia article text for copyright issues.
 Look for: close paraphrasing, direct copying without attribution, excessive quotation.
 Respond with a JSON object: {"score": 1-10, "issues": ["..."], "recommendations": "..."}`
+  },
+  factual_accuracy: {
+    name: 'Factual Accuracy',
+    description: 'Content should be factually correct and not contain false, misleading, or implausible claims.',
+    checkPrompt: `Analyze the following Wikipedia article text for potential false or misleading information.
+Look for: claims that contradict well-established facts, implausible statistics or dates, statements that seem exaggerated or fabricated, internal contradictions, and suspiciously vague or unverifiable assertions.
+Be specific — only flag claims you have strong reason to doubt, not simply uncited ones.
+Respond with a JSON object: {"score": 1-10, "issues": ["<specific questionable claim>", ...], "recommendations": "..."}`
   }
 };
 

@@ -7,7 +7,12 @@ const POLICY_LABELS = {
   verifiability: 'Verifiability',
   no_original_research: 'No Original Research',
   notability: 'Notability',
-  copyright: 'Copyright'
+  copyright: 'Copyright',
+  factual_accuracy: 'Factual Accuracy'
+};
+
+const POLICY_ICONS = {
+  factual_accuracy: '🔍'
 };
 
 function scoreColor(s) {
@@ -68,11 +73,24 @@ function renderReport(data) {
   for (const [key, r] of Object.entries(policyResults)) {
     for (const issue of r.issues || []) {
       if (issue?.trim()) {
-        issuesHtml += `<li><span class="tag">${escapeHtml(POLICY_LABELS[key] || key)}</span>${escapeHtml(issue.trim())}</li>`;
+        const tagStyle = key === 'factual_accuracy'
+          ? 'display:inline-block;background:#fff5f5;color:#c53030;border-radius:3px;padding:1px 6px;font-size:.75rem;margin-right:.4rem;font-weight:600'
+          : 'display:inline-block;background:#ebf8ff;color:#2b6cb0;border-radius:3px;padding:1px 6px;font-size:.75rem;margin-right:.4rem';
+        const icon = POLICY_ICONS[key] ? POLICY_ICONS[key] + ' ' : '';
+        issuesHtml += `<li><span style="${tagStyle}">${icon}${escapeHtml(POLICY_LABELS[key] || key)}</span>${escapeHtml(issue.trim())}</li>`;
       }
     }
   }
   if (!issuesHtml) issuesHtml = '<li style="color:#718096">No significant issues found.</li>';
+
+  const factCheck = policyResults.factual_accuracy;
+  const factIssues = (factCheck?.issues || []).filter(i => i?.trim());
+  const factCard = factIssues.length ? `
+    <div class="card" style="border-left:4px solid #e53e3e">
+      <h2 style="color:#c53030">🔍 Potential False Information</h2>
+      <ul>${factIssues.map(i => `<li style="color:#2d3748">${escapeHtml(i.trim())}</li>`).join('')}</ul>
+      ${factCheck.recommendations ? `<p style="margin-top:.75rem;font-size:.85rem;color:#718096"><strong>Note:</strong> ${escapeHtml(factCheck.recommendations)}</p>` : ''}
+    </div>` : '';
 
   let recsHtml = '';
   for (const [key, r] of Object.entries(policyResults)) {
@@ -130,6 +148,8 @@ function renderReport(data) {
         </div>
       </div>
     </div>
+
+    ${factCard}
 
     <div class="card">
       <h2>Policy Breakdown</h2>

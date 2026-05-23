@@ -1,0 +1,19 @@
+{
+  "name": "wikipedia-policy-verifier",
+  "version": "1.0.0",
+  "description": "Chrome extension for Wikipedia policy verification",
+  "scripts": {
+    "test": "jest --verbose",
+    "package": "python package.py"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "jest-environment-node": "^29.7.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ]
+  }
+}
