@@ -136,7 +136,13 @@ async function checkLinks(urls, limit = 30) {
 }
 
 async function runAnalysis(title, tabUrl, lang = 'en') {
-  await saveAnalysis({ status: 'loading', title, tabUrl, lang, startedAt: Date.now() });
+  const policyKeys = Object.keys(POLICIES);
+  const totalSteps = policyKeys.length + 1; // AI checks + link check
+
+  const progress = { completed: 0, total: totalSteps, checks: {}, linksStatus: 'pending' };
+  for (const key of policyKeys) progress.checks[key] = 'pending';
+
+  await saveAnalysis({ status: 'loading', title, tabUrl, lang, startedAt: Date.now(), progress });
 
   chrome.tabs.create({ url: chrome.runtime.getURL('report.html') });
 
@@ -155,18 +161,32 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       return;
     }
 
-    const policyChecks = Object.entries(POLICIES).map(async ([key, policy]) => {
+    const policyResults = {};
+
+    const policyChecks = policyKeys.map(async key => {
+      const policy = POLICIES[key];
       try {
         const result = await callGemini(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
-        return [key, { ...result, success: true }];
+        policyResults[key] = { ...result, success: true };
+        progress.checks[key] = 'done';
       } catch (e) {
-        return [key, { score: 0, issues: [`Check failed: ${e.message}`], recommendations: '', success: false }];
+        policyResults[key] = { score: 0, issues: [`Check failed: ${e.message}`], recommendations: '', success: false };
+        progress.checks[key] = 'error';
       }
+      progress.completed++;
+      await saveAnalysis({ status: 'loading', title, tabUrl, lang, progress: { ...progress, checks: { ...progress.checks } }, policyResults: { ...policyResults } });
     });
 
-    const [policyResults, linkResults] = await Promise.all([
-      Promise.all(policyChecks).then(Object.fromEntries),
-      checkLinks(wikiData.externalLinks)
+    const linkCheckPromise = checkLinks(wikiData.externalLinks).then(async results => {
+      progress.linksStatus = 'done';
+      progress.completed++;
+      await saveAnalysis({ status: 'loading', title, tabUrl, lang, progress: { ...progress, checks: { ...progress.checks } }, policyResults: { ...policyResults }, linkResults: results });
+      return results;
+    });
+
+    const [, linkResults] = await Promise.all([
+      Promise.all(policyChecks),
+      linkCheckPromise
     ]);
 
     const scores = Object.values(policyResults).map(r => r.score || 0);

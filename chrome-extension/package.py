@@ -3,8 +3,11 @@ import zipfile
 import os
 import shutil
 
-EXCLUDE_FILES = {'generate_icons.py', 'STORE_LISTING.md', 'privacy-policy.html', 'package.py'}
-EXCLUDE_DIRS  = {'__pycache__', '.git'}
+EXCLUDE_FILES = {
+    'generate_icons.py', 'STORE_LISTING.md', 'privacy-policy.html',
+    'package.py', 'package.json', 'package-lock.json'
+}
+EXCLUDE_DIRS = {'__pycache__', '.git', 'node_modules', 'tests'}
 OUTPUT        = '../wikipedia-policy-verifier.zip'
 
 def build():

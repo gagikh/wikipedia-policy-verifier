@@ -194,9 +194,57 @@ function renderError(data) {
     </div>`;
 }
 
+function renderProgress(data) {
+  const { title, progress } = data;
+  const { completed = 0, total = 7, checks = {}, linksStatus = 'pending' } = progress || {};
+  const pct = total ? Math.round((completed / total) * 100) : 0;
+
+  const CHECK_LABELS = {
+    neutral_point_of_view: 'Neutral Point of View (NPOV)',
+    verifiability:         'Verifiability',
+    no_original_research:  'No Original Research',
+    notability:            'Notability',
+    copyright:             'Copyright Compliance',
+    factual_accuracy:      'Factual Accuracy'
+  };
+
+  const STATUS_ICON = { pending: '⏳', done: '✓', error: '✗' };
+  const STATUS_COLOR = { pending: '#a0aec0', done: '#38a169', error: '#e53e3e' };
+
+  const checkRows = Object.entries(CHECK_LABELS).map(([key, label]) => {
+    const s = checks[key] || 'pending';
+    return `<li style="color:${STATUS_COLOR[s]};padding:.35rem 0;font-size:.9rem;border-bottom:1px solid #f0f4f8">
+      <span style="display:inline-block;width:1.4rem">${STATUS_ICON[s]}</span>${label}
+    </li>`;
+  }).join('');
+
+  const linkIcon  = STATUS_ICON[linksStatus]  || '⏳';
+  const linkColor = STATUS_COLOR[linksStatus] || '#a0aec0';
+
+  document.getElementById('page-header').innerHTML = `
+    <h1>Wikipedia Verification Report</h1>
+    <p>Analyzing: <strong>${escapeHtml(title || '')}</strong></p>`;
+
+  document.getElementById('main').innerHTML = `
+    <div class="card">
+      <h2>Analysis in Progress</h2>
+      <div style="margin-bottom:.75rem;font-size:.9rem;color:#4a5568">${completed} of ${total} checks complete</div>
+      <div style="background:#e2e8f0;border-radius:6px;height:10px;width:100%;margin-bottom:1.25rem">
+        <div style="background:#2b6cb0;width:${pct}%;height:10px;border-radius:6px;transition:width .4s ease"></div>
+      </div>
+      <ul style="list-style:none;padding:0">
+        ${checkRows}
+        <li style="color:${linkColor};padding:.35rem 0;font-size:.9rem">
+          <span style="display:inline-block;width:1.4rem">${linkIcon}</span>External Link Check
+        </li>
+      </ul>
+    </div>`;
+}
+
 function handleData(data) {
   if (!data) return;
   if (data.status === 'complete') renderReport(data);
+  else if (data.status === 'loading' && data.progress) renderProgress(data);
   else if (data.status === 'error') {
     renderError(data);
     document.getElementById('openSettingsLink')?.addEventListener('click', e => {
