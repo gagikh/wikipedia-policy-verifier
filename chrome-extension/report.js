@@ -1,6 +1,4 @@
-function escapeHtml(str) {
-  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+// escapeHtml and wikiLink are defined in utils.js, loaded before this script.
 
 const POLICY_LABELS = {
   neutral_point_of_view: 'NPOV',
@@ -13,6 +11,11 @@ const POLICY_LABELS = {
 
 const POLICY_ICONS = {
   factual_accuracy: '🔍'
+};
+
+const PROVIDER_LABELS = {
+  gemini: 'Google Gemini',
+  groq: 'Groq'
 };
 
 function scoreColor(s) {
@@ -28,30 +31,14 @@ function grade(s) {
   return 'F — Failing';
 }
 
-function wikiLink(title) {
-  const slug = encodeURIComponent(title.replace(/ /g, '_'));
-  return `https://en.wikipedia.org/wiki/${slug}`;
-}
-
 function wikiApiLink(title) {
   const slug = encodeURIComponent(title.replace(/ /g, '_'));
   return `https://en.wikipedia.org/w/api.php?action=parse&page=${slug}&format=json&prop=text`;
 }
 
-function renderReport(data) {
-  const { title, overallScore, policyResults, sections, externalLinksCount, completedAt } = data;
-
-  const ts = completedAt ? new Date(completedAt).toLocaleString() : new Date().toLocaleString();
-
-  document.getElementById('page-header').innerHTML = `
-    <h1>Wikipedia Verification Report</h1>
-    <p>Article: <strong>${escapeHtml(title)}</strong> &nbsp;&middot;&nbsp; ${ts}</p>
-    <p style="margin-top:.5rem;font-size:.85rem;opacity:.85">
-      <a href="${wikiLink(title)}" target="_blank">Wikipedia Article</a>
-      &nbsp;&nbsp;&middot;&nbsp;&nbsp;
-      <a href="${wikiApiLink(title)}" target="_blank">Wikipedia API Source</a>
-    </p>`;
-
+// Builds the "Overall Compliance" + fact-check + "Policy Breakdown" + "Issues" +
+// "Recommendations" cards for the active provider's policy results.
+function buildOverviewSections(overallScore, policyResults, providerNote, modelNote) {
   const color = scoreColor(overallScore);
 
   const policyRows = Object.entries(policyResults).map(([key, r]) => {
@@ -98,6 +85,79 @@ function renderReport(data) {
     if (rec) recsHtml += `<li><strong>${escapeHtml(POLICY_LABELS[key] || key)}:</strong> ${escapeHtml(rec)}</li>`;
   }
 
+  return `
+    <div class="card">
+      <h2>Overall Compliance</h2>
+      <div class="score-banner">
+        <div class="score-circle" style="background:${color}">
+          <span class="num">${overallScore.toFixed(1)}</span>
+          <span class="denom">/ 10</span>
+        </div>
+        <div>
+          <div style="font-size:1.1rem;font-weight:600;color:${color}">${grade(overallScore)}</div>
+          <p style="color:#718096;font-size:.9rem;margin-top:.25rem">
+            Averaged across ${Object.keys(policyResults).length} policy checks
+          </p>
+          ${providerNote ? `
+          <p style="color:#718096;font-size:.8rem;margin-top:.15rem">
+            Analyzed with <strong style="color:#4a5568">${escapeHtml(providerNote)}</strong>${modelNote ? ` <span style="font-family:monospace;background:#f0f4f8;border-radius:3px;padding:1px 5px">${escapeHtml(modelNote)}</span>` : ''}
+          </p>` : ''}
+        </div>
+      </div>
+    </div>
+
+    ${factCard}
+
+    <div class="card">
+      <h2>Policy Breakdown</h2>
+      <table>
+        <thead><tr><th>Policy</th><th>Score</th><th>Rating</th></tr></thead>
+        <tbody>${policyRows}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Issues Identified</h2>
+      <ul>${issuesHtml}</ul>
+    </div>
+
+    <div class="card">
+      <h2>Recommendations</h2>
+      <ul>${recsHtml || '<li style="color:#718096">No specific recommendations.</li>'}</ul>
+    </div>`;
+}
+
+function renderReport(data) {
+  const {
+    title, overallScore, policyResults, sections, externalLinksCount, completedAt,
+    provider, model, usedFallback
+  } = data;
+
+  const ts = completedAt ? new Date(completedAt).toLocaleString() : new Date().toLocaleString();
+  const providerLabel = PROVIDER_LABELS[provider] || provider || 'Unknown provider';
+
+  document.getElementById('page-header').innerHTML = `
+    <h1>Wikipedia Verification Report</h1>
+    <p>Article: <strong>${escapeHtml(title)}</strong> &nbsp;&middot;&nbsp; ${ts}</p>
+    <p style="margin-top:.5rem;font-size:.85rem;opacity:.85">
+      <a href="${wikiLink(title)}" target="_blank">Wikipedia Article</a>
+      &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+      <a href="${wikiApiLink(title)}" target="_blank">Wikipedia API Source</a>
+    </p>
+    <p style="margin-top:.35rem;font-size:.8rem;opacity:.85">
+      Provider: <strong>${escapeHtml(providerLabel)}</strong>${model ? ` &nbsp;&middot;&nbsp; Model: <strong>${escapeHtml(model)}</strong>` : ''}
+    </p>`;
+
+  const fallbackNotice = usedFallback ? `
+    <div class="card" style="background:#fffbeb;border:1px solid #f6e05e">
+      <p style="font-size:.85rem;color:#744210">
+        ⚠ Your first-priority provider wasn't available, so this analysis automatically
+        fell back to <strong>${escapeHtml(providerLabel)}</strong>. Check Settings if this is unexpected.
+      </p>
+    </div>` : '';
+
+  const overviewSections = buildOverviewSections(overallScore, policyResults, providerLabel, model);
+
   const sectionList = (sections || []).slice(0, 10)
     .map(s => `<li>${escapeHtml(s)}</li>`).join('');
 
@@ -108,13 +168,6 @@ function renderReport(data) {
   const unreachable = checkedLinks.filter(u => linkResults[u] === 'unreachable');
   const timedOut    = checkedLinks.filter(u => linkResults[u] === 'timeout').length;
   const notChecked  = totalLinks - checkedLinks.length;
-  const checkedUrls = Object.keys(linkResults);
-  
-  // Helper to normalize status from Python object or raw string
-  const getStatus = (url) => {
-    const res = linkResults[url];
-    return typeof res === 'object' ? (res.status_code === 200 ? 'reachable' : 'unreachable') : res;
-  };
 
   const brokenRows = unreachable.map(url =>
     `<tr>
@@ -140,41 +193,8 @@ function renderReport(data) {
     </div>`;
 
   document.getElementById('main').innerHTML = `
-    <div class="card">
-      <h2>Overall Compliance</h2>
-      <div class="score-banner">
-        <div class="score-circle" style="background:${color}">
-          <span class="num">${overallScore.toFixed(1)}</span>
-          <span class="denom">/ 10</span>
-        </div>
-        <div>
-          <div style="font-size:1.1rem;font-weight:600;color:${color}">${grade(overallScore)}</div>
-          <p style="color:#718096;font-size:.9rem;margin-top:.25rem">
-            Averaged across ${Object.keys(policyResults).length} policy checks
-          </p>
-        </div>
-      </div>
-    </div>
-
-    ${factCard}
-
-    <div class="card">
-      <h2>Policy Breakdown</h2>
-      <table>
-        <thead><tr><th>Policy</th><th>Score</th><th>Rating</th></tr></thead>
-        <tbody>${policyRows}</tbody>
-      </table>
-    </div>
-
-    <div class="card">
-      <h2>Issues Identified</h2>
-      <ul>${issuesHtml}</ul>
-    </div>
-
-    <div class="card">
-      <h2>Recommendations</h2>
-      <ul>${recsHtml || '<li style="color:#718096">No specific recommendations.</li>'}</ul>
-    </div>
+    ${fallbackNotice}
+    ${overviewSections}
 
     <div class="card">
       <h2>Content Summary</h2>
@@ -195,7 +215,7 @@ function renderError(data) {
     <div class="card error-card">
       <h2>Analysis Failed</h2>
       <p>${escapeHtml(data.error || 'An unknown error occurred.')}</p>
-      ${(data.error || '').includes('API key')
+      ${(data.error || '').toLowerCase().includes('api key') || (data.error || '').toLowerCase().includes('provider')
         ? `<p style="margin-top:1rem"><a href="#" id="openSettingsLink">Open Settings →</a></p>`
         : ''}
     </div>`;
@@ -203,7 +223,11 @@ function renderError(data) {
 
 function renderProgress(data) {
   const { title, progress } = data;
-  const { completed = 0, total = 8, wikiStatus = 'running', checks = {}, linksStatus = 'pending' } = progress || {};
+  const {
+    completed = 0, total = 9,
+    providerStatus = 'checking', activeProvider,
+    wikiStatus = 'pending', checks = {}, linksStatus = 'pending'
+  } = progress || {};
   const pct = total ? Math.round((completed / total) * 100) : 0;
 
   const STEP_LABELS = {
@@ -231,10 +255,17 @@ function renderProgress(data) {
     </li>`;
   }
 
-  // Wiki fetch is 'running' while active, 'done' once complete
-  const wikiStep    = stepHtml('Fetching Wikipedia content', wikiStatus);
-  const checkSteps  = Object.entries(STEP_LABELS).map(([key, label]) => stepHtml(label, checks[key] || 'pending')).join('');
-  const linkStep    = stepHtml('External link check', linksStatus === 'pending' && wikiStatus === 'done' ? 'running' : linksStatus);
+  const providerLabel = activeProvider ? (PROVIDER_LABELS[activeProvider] || activeProvider) : null;
+  const providerStepLabel = providerLabel ? `Provider check — using ${providerLabel}` : 'Checking AI provider availability';
+  const providerStep = stepHtml(providerStepLabel, providerStatus === 'done' ? 'done' : 'running');
+
+  const wikiStep    = stepHtml('Fetching Wikipedia content', wikiStatus === 'pending' && providerStatus === 'done' ? 'running' : wikiStatus);
+  const checkSteps  = providerStatus === 'done'
+    ? Object.entries(STEP_LABELS).map(([key, label]) => stepHtml(label, checks[key] || 'pending')).join('')
+    : '';
+  const linkStep    = providerStatus === 'done'
+    ? stepHtml('External link check', linksStatus === 'pending' && wikiStatus === 'done' ? 'running' : linksStatus)
+    : '';
 
   document.getElementById('page-header').innerHTML = `
     <h1>Wikipedia Verification Report</h1>
@@ -250,6 +281,7 @@ function renderProgress(data) {
         </div>
       </div>
       <ul style="list-style:none;padding:0">
+        ${providerStep}
         ${wikiStep}
         ${checkSteps}
         ${linkStep}

@@ -1,6 +1,4 @@
-function escapeHtml(str) {
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+// escapeHtml is defined in utils.js, loaded before this script.
 
 function parseWikipediaUrl(url) {
   try {
@@ -18,8 +16,14 @@ function parseWikipediaUrl(url) {
   }
 }
 
-async function getApiKey() {
-  return new Promise(resolve => chrome.storage.sync.get('googleApiKey', d => resolve(d.googleApiKey || '')));
+// True if any provider has a key configured. The active provider is chosen in
+// background.js; here we only need to know whether analysis is possible at all.
+async function hasAnyApiKey() {
+  return new Promise(resolve =>
+    chrome.storage.sync.get(['googleApiKey', 'groqApiKey'], d =>
+      resolve(Boolean(d.googleApiKey || d.groqApiKey))
+    )
+  );
 }
 
 async function init() {
@@ -44,12 +48,12 @@ async function init() {
   }
 
   const { title, lang } = wiki;
-  const apiKey = await getApiKey();
+  const hasKey = await hasAnyApiKey();
 
-  const warnHtml = apiKey ? '' : `
+  const warnHtml = hasKey ? '' : `
     <div class="warn">
       ⚠ No API key set.
-      <a href="#" id="openSettingsLink">Open Settings</a> to add your Google Gemini API key.
+      <a href="#" id="openSettingsLink">Open Settings</a> to add a Google Gemini or Groq API key.
     </div>`;
 
   const langBadge = lang !== 'en'
@@ -60,7 +64,7 @@ async function init() {
     ${warnHtml}
     <div class="article-title">${escapeHtml(title)}${langBadge}</div>
     <div class="article-url">${escapeHtml(tab.url)}</div>
-    <button class="btn" id="analyzeBtn" ${!apiKey ? 'disabled' : ''}>Analyze This Article</button>
+    <button class="btn" id="analyzeBtn" ${!hasKey ? 'disabled' : ''}>Analyze This Article</button>
     <button class="btn btn-secondary" id="settingsBtn">⚙ Settings</button>
   `;
 

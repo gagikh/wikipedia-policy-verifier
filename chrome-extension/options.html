@@ -57,6 +57,23 @@
       border-radius: 6px; padding: 10px 12px;
       font-size: .8rem; color: #2c5282;
     }
+
+    #providerOrderList { list-style: none; padding: 0; margin: 0; }
+    .provider-item {
+      display: flex; align-items: center; gap: 10px;
+      background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px;
+      padding: 10px 12px; margin-bottom: 8px;
+      font-size: .9rem; font-weight: 600; color: #2d3748;
+      cursor: grab; user-select: none;
+    }
+    .provider-item:last-child { margin-bottom: 0; }
+    .provider-item .drag-handle { color: #a0aec0; font-size: 1rem; line-height: 1; }
+    .provider-item .order-badge {
+      margin-left: auto; font-size: .7rem; font-weight: 700;
+      color: #2b6cb0; background: #ebf8ff; border-radius: 4px;
+      padding: 2px 6px; text-transform: uppercase; letter-spacing: .03em;
+    }
+    .provider-item.dragging { opacity: .4; }
   </style>
 </head>
 <body>
@@ -67,6 +84,24 @@
         <h1>Wikipedia Policy Verifier</h1>
         <p>Settings</p>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Provider Priority</h2>
+      <p class="hint" style="margin-bottom:.75rem">
+        Drag to set which provider is tried first. The extension checks it's actually working
+        before using it, and automatically falls back to the next one if not.
+      </p>
+      <ul id="providerOrderList">
+        <li class="provider-item" draggable="true" data-provider="gemini">
+          <span class="drag-handle">⠿</span> Google Gemini
+          <span class="order-badge">1st</span>
+        </li>
+        <li class="provider-item" draggable="true" data-provider="groq">
+          <span class="drag-handle">⠿</span> Groq
+          <span class="order-badge">2nd</span>
+        </li>
+      </ul>
     </div>
 
     <div class="card">
@@ -92,12 +127,34 @@
       </div>
     </div>
 
+    <div class="card">
+      <h2>Groq API <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#718096">(optional — free fallback provider)</span></h2>
+
+      <div class="field">
+        <label for="groqApiKey">API Key</label>
+        <input type="password" id="groqApiKey" placeholder="gsk_…" autocomplete="off">
+        <p class="hint">
+          Get a free key at
+          <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a>
+          (no credit card required). Leave blank to skip this provider.
+        </p>
+      </div>
+
+      <div class="field">
+        <label for="groqModel">Model</label>
+        <select id="groqModel">
+          <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (recommended — free tier)</option>
+          <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (fastest, smaller model)</option>
+        </select>
+      </div>
+    </div>
+
     <div class="privacy-note">
-      🔒 Your API key is stored locally in Chrome's sync storage and is never sent anywhere except directly to Google's Gemini API. Wikipedia article text is sent to Google Gemini for AI analysis.
+      🔒 Your API keys are stored locally in Chrome's sync storage and are never sent anywhere except directly to Google's Gemini API and (if configured) Groq's API. Wikipedia article text is sent to whichever provider is active for AI analysis.
     </div>
 
     <div style="background:#fffbeb;border:1px solid #f6e05e;border-radius:6px;padding:10px 12px;font-size:.8rem;color:#744210;margin-top:10px">
-      ⚠ <strong>AI Disclaimer:</strong> Analysis is performed by Google Gemini AI and may not be fully accurate. Results should be treated as a helpful guide, not a definitive assessment. Always verify important findings manually.
+      ⚠ <strong>AI Disclaimer:</strong> Analysis is performed by whichever provider is active (Google Gemini or Groq) and may not be fully accurate. Results should be treated as a helpful guide, not a definitive assessment. Always verify important findings manually.
     </div>
 
     <button class="btn" id="saveBtn">Save Settings</button>
@@ -109,6 +166,7 @@
       <p><a href="mailto:hakgagik@yahoo.com" style="color:#2b6cb0;text-decoration:none">hakgagik@yahoo.com</a></p>
     </div>
   </div>
+  <script src="utils.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

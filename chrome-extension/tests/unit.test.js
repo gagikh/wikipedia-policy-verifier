@@ -1,14 +1,15 @@
 /**
  * Unit tests for Wikipedia Policy Verifier extension.
  * Functions are extracted here so they can be tested without a browser context.
- * If you change the logic in popup.js, report.js, or background.js, update here too.
+ * escapeHtml/wikiLink come from the shared utils.js module (also loaded by
+ * popup.js and report.js), so there's a single source of truth for those.
+ * The rest mirror popup.js / report.js / background.js — if you change that
+ * logic, update here too.
  */
 
-// ─── Functions under test (mirrors popup.js / report.js / background.js) ────
+const { escapeHtml, wikiLink, normalizeProviderOrder } = require('../utils.js');
 
-function escapeHtml(str) {
-  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+// ─── Functions under test (mirrors popup.js / report.js / background.js) ────
 
 function parseWikipediaUrl(url) {
   try {
@@ -41,10 +42,6 @@ function calcOverallScore(policyResults) {
 
 function truncateText(text, limit = 5000) {
   return text.length > limit ? text.slice(0, limit) + '\n\n... (article truncated)' : text;
-}
-
-function wikiLink(title) {
-  return `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
 }
 
 // ─── escapeHtml ──────────────────────────────────────────────────────────────
@@ -207,5 +204,30 @@ describe('wikiLink', () => {
     const url = wikiLink('C++ (programming language)');
     expect(url).not.toContain(' ');
     expect(url).toContain('wikipedia.org/wiki/');
+  });
+});
+
+// ─── normalizeProviderOrder ───────────────────────────────────────────────────
+
+describe('normalizeProviderOrder', () => {
+  test('returns default order when given undefined', () => {
+    expect(normalizeProviderOrder(undefined)).toEqual(['gemini', 'groq']);
+  });
+  test('returns default order when given a non-array', () => {
+    expect(normalizeProviderOrder('gemini')).toEqual(['gemini', 'groq']);
+    expect(normalizeProviderOrder(null)).toEqual(['gemini', 'groq']);
+  });
+  test('preserves a valid custom order', () => {
+    expect(normalizeProviderOrder(['groq', 'gemini'])).toEqual(['groq', 'gemini']);
+  });
+  test('drops unknown provider names', () => {
+    expect(normalizeProviderOrder(['groq', 'openai', 'gemini'])).toEqual(['groq', 'gemini']);
+  });
+  test('dedupes repeated entries', () => {
+    expect(normalizeProviderOrder(['gemini', 'gemini', 'groq'])).toEqual(['gemini', 'groq']);
+  });
+  test('fills in any missing provider at the end', () => {
+    expect(normalizeProviderOrder(['groq'])).toEqual(['groq', 'gemini']);
+    expect(normalizeProviderOrder([])).toEqual(['gemini', 'groq']);
   });
 });

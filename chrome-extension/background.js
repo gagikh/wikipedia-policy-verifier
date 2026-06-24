@@ -1,6 +1,11 @@
+importScripts('utils.js');
+
 const WIKI_API_BASE = 'https://{lang}.wikipedia.org/w/api.php';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-2.5-flash';
+const GROQ_BASE = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 const POLICIES = {
   neutral_point_of_view: {
@@ -50,8 +55,14 @@ Respond with a JSON object: {"score": 1-10, "issues": ["<specific questionable c
 
 function getSettings() {
   return new Promise(resolve =>
-    chrome.storage.sync.get(['googleApiKey', 'geminiModel'], d =>
-      resolve({ apiKey: d.googleApiKey || '', model: d.geminiModel || DEFAULT_MODEL })
+    chrome.storage.sync.get(['googleApiKey', 'geminiModel', 'groqApiKey', 'groqModel', 'providerOrder'], d =>
+      resolve({
+        apiKey: d.googleApiKey || '',
+        model: d.geminiModel || DEFAULT_MODEL,
+        groqApiKey: d.groqApiKey || '',
+        groqModel: d.groqModel || DEFAULT_GROQ_MODEL,
+        providerOrder: normalizeProviderOrder(d.providerOrder)
+      })
     )
   );
 }
@@ -80,7 +91,6 @@ async function fetchWikipediaData(title, lang = 'en') {
   };
 }
 
-
 async function callGemini(apiKey, model, systemInstruction, userContent) {
   const resp = await fetch(`${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`, {
     method: 'POST',
@@ -97,6 +107,80 @@ async function callGemini(apiKey, model, systemInstruction, userContent) {
 
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
   return JSON.parse(text);
+}
+
+// Groq's API is OpenAI-compatible: Bearer auth, messages array, response_format
+// instead of Gemini's ?key= param + system_instruction shape.
+async function callGroq(apiKey, model, systemInstruction, userContent) {
+  const resp = await fetch(GROQ_BASE, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        { role: 'user', content: userContent }
+      ],
+      temperature: 0.3,
+      response_format: { type: 'json_object' }
+    })
+  });
+
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error?.message || `Groq API error (HTTP ${resp.status})`);
+
+  const text = data.choices?.[0]?.message?.content || '{}';
+  return JSON.parse(text);
+}
+
+const CALL_FNS = { gemini: callGemini, groq: callGroq };
+
+// Lightweight, provider-supplied health checks (not a real policy-check call) used to
+// decide which configured provider is actually reachable/authorized right now, so we
+// don't burn a full 6-policy run against a provider that's just going to fail partway through.
+async function checkProviderHealth(provider, apiKey) {
+  try {
+    if (provider === 'gemini') {
+      const resp = await fetch(`${GEMINI_BASE}?key=${apiKey}`);
+      return resp.ok;
+    }
+    if (provider === 'groq') {
+      const resp = await fetch(GROQ_MODELS_URL, { headers: { Authorization: `Bearer ${apiKey}` } });
+      return resp.ok;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// Walks the user's configured provider order, skipping providers with no key, and
+// returns the first one that passes its health check. `attempts` records every
+// provider that was tried and why it was skipped/failed, so a clear error/fallback
+// message can be shown if needed.
+async function pickActiveProvider(settings) {
+  const keysByProvider = { gemini: settings.apiKey, groq: settings.groqApiKey };
+  const modelByProvider = { gemini: settings.model, groq: settings.groqModel };
+  const attempts = [];
+
+  for (const provider of settings.providerOrder) {
+    const apiKey = keysByProvider[provider];
+    if (!apiKey) {
+      // Skipped, not failed — a provider the user simply never configured shouldn't
+      // count as a fallback event.
+      attempts.push({ provider, reason: 'no API key configured', skipped: true });
+      continue;
+    }
+    const healthy = await checkProviderHealth(provider, apiKey);
+    if (healthy) {
+      return { provider, apiKey, model: modelByProvider[provider], attempts };
+    }
+    attempts.push({ provider, reason: 'API key check failed', skipped: false });
+  }
+  return { provider: null, apiKey: null, model: null, attempts };
 }
 
 function buildSystemPrompt(policy) {
@@ -136,10 +220,17 @@ async function checkLinks(urls, limit = 30) {
   return Object.fromEntries(results);
 }
 
+function averageScore(policyResults) {
+  const scores = Object.values(policyResults).map(r => r.score || 0);
+  return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+}
+
 async function runAnalysis(title, tabUrl, lang = 'en') {
   const policyKeys = Object.keys(POLICIES);
-  // total steps: 1 wiki fetch + N policy checks + 1 link check
-  const total = policyKeys.length + 2;
+  const settings = await getSettings();
+
+  // total steps: 1 provider check + 1 wiki fetch + N policy checks + 1 link check
+  const total = policyKeys.length + 3;
 
   const st = {
     status: 'loading', title, tabUrl, lang,
@@ -147,7 +238,9 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
     progress: {
       total,
       completed: 0,
-      wikiStatus: 'running',
+      providerStatus: 'checking',
+      activeProvider: null,
+      wikiStatus: 'pending',
       checks: Object.fromEntries(policyKeys.map(k => [k, 'pending'])),
       linksStatus: 'pending'
     },
@@ -164,14 +257,29 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
   await save();
   chrome.tabs.create({ url: chrome.runtime.getURL('report.html') });
 
-  const { apiKey, model } = await getSettings();
-  if (!apiKey) {
-    await saveAnalysis({ status: 'error', title, tabUrl, error: 'No API key configured. Open Settings to add your Google Gemini API key.' });
+  const { provider, apiKey, model, attempts } = await pickActiveProvider(settings);
+
+  if (!provider) {
+    const detail = attempts.map(a => `${a.provider}: ${a.reason}`).join('; ') || 'no providers configured';
+    await saveAnalysis({
+      status: 'error', title, tabUrl,
+      error: `No working AI provider available. Add a valid Google Gemini or Groq API key in Settings. (${detail})`
+    });
     return;
   }
 
+  // Only a configured provider that failed its health check counts as a fallback;
+  // a provider skipped for a missing key is just an unconfigured option, not a failure.
+  const usedFallback = attempts.some(a => !a.skipped);
+  st.progress.providerStatus = 'done';
+  st.progress.activeProvider = provider;
+  st.progress.completed++;
+  await save();
+
   try {
-    // Step 1: fetch Wikipedia
+    st.progress.wikiStatus = 'running';
+    await save();
+
     const wikiData = await fetchWikipediaData(title, lang);
     if (!wikiData.text) {
       await saveAnalysis({ status: 'error', title, tabUrl, error: `Could not fetch Wikipedia article "${title}". Make sure the page title is correct.` });
@@ -181,7 +289,6 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
     st.progress.completed++;
     await save();
 
-    // Link check runs concurrently; policy checks run sequentially to stay within API rate limits
     const linkCheckPromise = checkLinks(wikiData.externalLinks).then(async results => {
       st.linkResults = results;
       st.progress.linksStatus = 'done';
@@ -190,10 +297,12 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       return results;
     });
 
+    const callFn = CALL_FNS[provider];
+
     for (const key of policyKeys) {
       const policy = POLICIES[key];
       try {
-        const result = await callGemini(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
+        const result = await callFn(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
         st.policyResults[key] = { ...result, success: true };
         st.progress.checks[key] = 'done';
       } catch (e) {
@@ -206,14 +315,15 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
 
     await linkCheckPromise;
     const linkResults = st.linkResults;
-
-    const scores = Object.values(st.policyResults).map(r => r.score || 0);
-    const overallScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+    const overallScore = averageScore(st.policyResults);
 
     await saveAnalysis({
       status: 'complete',
       title,
       tabUrl,
+      provider,
+      model,
+      usedFallback,
       overallScore,
       policyResults: st.policyResults,
       sections: wikiData.sections,
