@@ -82,6 +82,24 @@ const PROVIDER_REGISTRY = {
     keyHelpUrl: 'https://platform.openai.com/api-keys',
     keyHelpText: 'platform.openai.com/api-keys',
     host: 'https://api.openai.com/*'
+  },
+  anthropic: {
+    label: 'Anthropic Claude',
+    note: 'optional — bring your own Claude key',
+    adapter: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    keyField: 'anthropicApiKey',
+    modelField: 'anthropicModel',
+    defaultModel: 'claude-opus-4-8',
+    models: [
+      { id: 'claude-opus-4-8', label: 'recommended — most capable' },
+      { id: 'claude-sonnet-4-6', label: 'balanced speed & cost' },
+      { id: 'claude-haiku-4-5', label: 'fastest, cheapest' }
+    ],
+    keyPlaceholder: 'sk-ant-…',
+    keyHelpUrl: 'https://console.anthropic.com/settings/keys',
+    keyHelpText: 'console.anthropic.com/settings/keys',
+    host: 'https://api.anthropic.com/*'
   }
 };
 

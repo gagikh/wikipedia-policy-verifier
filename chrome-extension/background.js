@@ -149,6 +149,61 @@ async function callOpenAICompatible(cfg, apiKey, model, systemInstruction, userC
   return JSON.parse(text);
 }
 
+// Claude returns JSON as ordinary text and may wrap it in ```json fences or add a
+// sentence around it, so pull out the outermost {...} object before parsing.
+function extractJsonObject(text) {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  return start !== -1 && end !== -1 ? candidate.slice(start, end + 1) : candidate;
+}
+
+// Shape every policy check returns. Used as Claude's structured-output schema so the
+// model is constrained to emit valid JSON (Gemini/OpenAI get this via their own
+// JSON-mode flags; Claude needs an explicit schema instead).
+const POLICY_RESULT_SCHEMA = {
+  type: 'object',
+  properties: {
+    score: { type: 'integer' },
+    issues: { type: 'array', items: { type: 'string' } },
+    recommendations: { type: 'string' }
+  },
+  required: ['score', 'issues', 'recommendations'],
+  additionalProperties: false
+};
+
+// Anthropic's Messages API: x-api-key + anthropic-version headers, a top-level `system`
+// param, and a `content` array of blocks in the response (vs OpenAI's `choices`). It
+// rejects `temperature` on Opus 4.x, and instead of a `response_format` flag it constrains
+// JSON via `output_config.format` (structured outputs). extractJsonObject stays as a
+// belt-and-suspenders fallback. The dangerous-direct-browser-access header is required to
+// call the API from an extension/browser context.
+async function callAnthropic(cfg, apiKey, model, systemInstruction, userContent) {
+  const resp = await fetch(`${cfg.baseUrl}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 2048,
+      system: systemInstruction,
+      messages: [{ role: 'user', content: userContent }],
+      output_config: { format: { type: 'json_schema', schema: POLICY_RESULT_SCHEMA } }
+    })
+  });
+
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error?.message || `${cfg.label} error (HTTP ${resp.status})`);
+
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('') || '{}';
+  return JSON.parse(extractJsonObject(text));
+}
+
 const ADAPTERS = {
   gemini: {
     call: callGemini,
@@ -158,6 +213,17 @@ const ADAPTERS = {
     call: callOpenAICompatible,
     health: (cfg, apiKey) =>
       fetch(`${cfg.baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } }).then(r => r.ok)
+  },
+  anthropic: {
+    call: callAnthropic,
+    health: (cfg, apiKey) =>
+      fetch(`${cfg.baseUrl}/models`, {
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        }
+      }).then(r => r.ok)
   }
 };
 

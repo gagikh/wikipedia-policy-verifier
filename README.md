@@ -1,6 +1,6 @@
 # Wikipedia Policy Verifier
 
-A **Chrome extension** that analyzes any Wikipedia article for policy compliance using the AI provider of your choice (Google Gemini, Groq, OpenRouter, or OpenAI).
+A **Chrome extension** that analyzes any Wikipedia article for policy compliance using the AI provider of your choice (Google Gemini, Groq, OpenRouter, OpenAI, or Anthropic Claude).
 
 ## What it checks
 
@@ -29,6 +29,7 @@ Each policy is scored 1–10 and includes a list of specific issues and recommen
    - [Groq](https://console.groq.com/keys) (free, no credit card)
    - [OpenRouter](https://openrouter.ai/keys) (one key, many models)
    - [OpenAI](https://platform.openai.com/api-keys)
+   - [Anthropic Claude](https://console.anthropic.com/settings/keys)
 
 ### Providers & fallback
 
@@ -71,6 +72,7 @@ bash test-gemini-key.sh       # checks GOOGLE_API_KEY
 bash test-groq-key.sh         # checks GROQ_API_KEY
 bash test-openrouter-key.sh   # checks OPENROUTER_API_KEY
 bash test-openai-key.sh       # checks OPENAI_API_KEY
+bash test-anthropic-key.sh    # checks ANTHROPIC_API_KEY
 ```
 
 ---
@@ -89,7 +91,8 @@ bash test-openai-key.sh       # checks OPENAI_API_KEY
 ├── test-gemini-key.sh       # Standalone Gemini key check
 ├── test-groq-key.sh         # Standalone Groq key check
 ├── test-openrouter-key.sh   # Standalone OpenRouter key check
-└── test-openai-key.sh       # Standalone OpenAI key check
+├── test-openai-key.sh       # Standalone OpenAI key check
+└── test-anthropic-key.sh    # Standalone Anthropic Claude key check
 ```
 
 ## License
