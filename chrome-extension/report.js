@@ -1,4 +1,5 @@
-// escapeHtml and wikiLink are defined in utils.js, loaded before this script.
+// escapeHtml/wikiLink come from utils.js; provider definitions from providers.js
+// (both loaded before this script).
 
 const POLICY_LABELS = {
   neutral_point_of_view: 'NPOV',
@@ -13,10 +14,7 @@ const POLICY_ICONS = {
   factual_accuracy: '🔍'
 };
 
-const PROVIDER_LABELS = {
-  gemini: 'Google Gemini',
-  groq: 'Groq'
-};
+const PROVIDER_LABELS = Object.fromEntries(PROVIDERS.map(id => [id, providerLabel(id)]));
 
 function scoreColor(s) {
   return s < 5 ? '#e53e3e' : s < 8 ? '#d69e2e' : '#38a169';
@@ -130,7 +128,7 @@ function buildOverviewSections(overallScore, policyResults, providerNote, modelN
 function renderReport(data) {
   const {
     title, overallScore, policyResults, sections, externalLinksCount, completedAt,
-    provider, model, usedFallback
+    provider, model, usedFallback, providerAttempts
   } = data;
 
   const ts = completedAt ? new Date(completedAt).toLocaleString() : new Date().toLocaleString();
@@ -148,12 +146,23 @@ function renderReport(data) {
       Provider: <strong>${escapeHtml(providerLabel)}</strong>${model ? ` &nbsp;&middot;&nbsp; Model: <strong>${escapeHtml(model)}</strong>` : ''}
     </p>`;
 
+  // Spell out which higher-priority providers were skipped/failed and why, so a
+  // "why didn't it use the one I picked?" is answered right in the report.
+  const REASON_TEXT = {
+    'no API key configured': 'no API key set in Settings',
+    'API key check failed': "key check failed (invalid key, or the extension wasn't reloaded after adding it)"
+  };
+  const skippedList = (providerAttempts || [])
+    .map(a => `<li><strong>${escapeHtml(PROVIDER_LABELS[a.provider] || a.provider)}</strong> — ${escapeHtml(REASON_TEXT[a.reason] || a.reason)}</li>`)
+    .join('');
+
   const fallbackNotice = usedFallback ? `
     <div class="card" style="background:#fffbeb;border:1px solid #f6e05e">
       <p style="font-size:.85rem;color:#744210">
-        ⚠ Your first-priority provider wasn't available, so this analysis automatically
-        fell back to <strong>${escapeHtml(providerLabel)}</strong>. Check Settings if this is unexpected.
+        ⚠ A higher-priority provider wasn't available, so this analysis fell back to
+        <strong>${escapeHtml(providerLabel)}</strong>:
       </p>
+      <ul style="font-size:.82rem;color:#744210;margin:.4rem 0 0 1.1rem">${skippedList}</ul>
     </div>` : '';
 
   const overviewSections = buildOverviewSections(overallScore, policyResults, providerLabel, model);

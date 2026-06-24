@@ -1,13 +1,18 @@
 /**
  * Unit tests for Wikipedia Policy Verifier extension.
  * Functions are extracted here so they can be tested without a browser context.
- * escapeHtml/wikiLink come from the shared utils.js module (also loaded by
- * popup.js and report.js), so there's a single source of truth for those.
- * The rest mirror popup.js / report.js / background.js — if you change that
- * logic, update here too.
+ * escapeHtml/wikiLink come from the shared utils.js module and the provider helpers
+ * from providers.js (both also loaded by the extension's pages), so there's a single
+ * source of truth for those. The rest mirror popup.js / report.js / background.js —
+ * if you change that logic, update here too.
  */
 
-const { escapeHtml, wikiLink, normalizeProviderOrder } = require('../utils.js');
+const { escapeHtml, wikiLink } = require('../utils.js');
+const { normalizeProviderOrder, PROVIDERS } = require('../providers.js');
+
+// Default provider order is the registry order; derive it so these tests don't
+// need editing every time a provider is added.
+const DEFAULT_ORDER = [...PROVIDERS];
 
 // ─── Functions under test (mirrors popup.js / report.js / background.js) ────
 
@@ -211,23 +216,33 @@ describe('wikiLink', () => {
 
 describe('normalizeProviderOrder', () => {
   test('returns default order when given undefined', () => {
-    expect(normalizeProviderOrder(undefined)).toEqual(['gemini', 'groq']);
+    expect(normalizeProviderOrder(undefined)).toEqual(DEFAULT_ORDER);
   });
   test('returns default order when given a non-array', () => {
-    expect(normalizeProviderOrder('gemini')).toEqual(['gemini', 'groq']);
-    expect(normalizeProviderOrder(null)).toEqual(['gemini', 'groq']);
+    expect(normalizeProviderOrder('gemini')).toEqual(DEFAULT_ORDER);
+    expect(normalizeProviderOrder(null)).toEqual(DEFAULT_ORDER);
   });
-  test('preserves a valid custom order', () => {
-    expect(normalizeProviderOrder(['groq', 'gemini'])).toEqual(['groq', 'gemini']);
+  test('preserves a valid custom order, appending any missing providers', () => {
+    // A user who saved order before newer providers existed keeps their choice,
+    // with the new ones tacked on the end.
+    expect(normalizeProviderOrder(['groq', 'gemini'])).toEqual(
+      ['groq', 'gemini', ...DEFAULT_ORDER.filter(p => p !== 'groq' && p !== 'gemini')]
+    );
   });
   test('drops unknown provider names', () => {
-    expect(normalizeProviderOrder(['groq', 'openai', 'gemini'])).toEqual(['groq', 'gemini']);
+    expect(normalizeProviderOrder(['groq', 'cohere', 'gemini'])).toEqual(
+      ['groq', 'gemini', ...DEFAULT_ORDER.filter(p => p !== 'groq' && p !== 'gemini')]
+    );
   });
   test('dedupes repeated entries', () => {
-    expect(normalizeProviderOrder(['gemini', 'gemini', 'groq'])).toEqual(['gemini', 'groq']);
+    expect(normalizeProviderOrder(['gemini', 'gemini', 'groq'])).toEqual(
+      ['gemini', 'groq', ...DEFAULT_ORDER.filter(p => p !== 'gemini' && p !== 'groq')]
+    );
   });
   test('fills in any missing provider at the end', () => {
-    expect(normalizeProviderOrder(['groq'])).toEqual(['groq', 'gemini']);
-    expect(normalizeProviderOrder([])).toEqual(['gemini', 'groq']);
+    expect(normalizeProviderOrder([])).toEqual(DEFAULT_ORDER);
+    const fromGroq = normalizeProviderOrder(['groq']);
+    expect(fromGroq[0]).toBe('groq');
+    expect(new Set(fromGroq)).toEqual(new Set(DEFAULT_ORDER));
   });
 });

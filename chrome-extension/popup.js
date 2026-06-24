@@ -1,4 +1,5 @@
-// escapeHtml is defined in utils.js, loaded before this script.
+// escapeHtml comes from utils.js; PROVIDERS/PROVIDER_REGISTRY from providers.js
+// (both loaded before this script).
 
 function parseWikipediaUrl(url) {
   try {
@@ -19,10 +20,9 @@ function parseWikipediaUrl(url) {
 // True if any provider has a key configured. The active provider is chosen in
 // background.js; here we only need to know whether analysis is possible at all.
 async function hasAnyApiKey() {
+  const keyFields = PROVIDERS.map(id => PROVIDER_REGISTRY[id].keyField);
   return new Promise(resolve =>
-    chrome.storage.sync.get(['googleApiKey', 'groqApiKey'], d =>
-      resolve(Boolean(d.googleApiKey || d.groqApiKey))
-    )
+    chrome.storage.sync.get(keyFields, d => resolve(keyFields.some(f => d[f])))
   );
 }
 

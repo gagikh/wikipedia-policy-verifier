@@ -1,11 +1,7 @@
-importScripts('utils.js');
+importScripts('utils.js', 'providers.js');
 
 const WIKI_API_BASE = 'https://{lang}.wikipedia.org/w/api.php';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_MODEL = 'gemini-2.5-flash';
-const GROQ_BASE = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 const POLICIES = {
   neutral_point_of_view: {
@@ -53,17 +49,26 @@ Respond with a JSON object: {"score": 1-10, "issues": ["<specific questionable c
   }
 };
 
+// Reads every provider's key/model from storage, table-driven from the registry, so
+// adding a provider in providers.js needs no change here. Returns a per-provider map
+// plus the normalized fallback order.
 function getSettings() {
+  const storageKeys = ['providerOrder'];
+  for (const id of PROVIDERS) {
+    storageKeys.push(PROVIDER_REGISTRY[id].keyField, PROVIDER_REGISTRY[id].modelField);
+  }
   return new Promise(resolve =>
-    chrome.storage.sync.get(['googleApiKey', 'geminiModel', 'groqApiKey', 'groqModel', 'providerOrder'], d =>
-      resolve({
-        apiKey: d.googleApiKey || '',
-        model: d.geminiModel || DEFAULT_MODEL,
-        groqApiKey: d.groqApiKey || '',
-        groqModel: d.groqModel || DEFAULT_GROQ_MODEL,
-        providerOrder: normalizeProviderOrder(d.providerOrder)
-      })
-    )
+    chrome.storage.sync.get(storageKeys, d => {
+      const providers = {};
+      for (const id of PROVIDERS) {
+        const cfg = PROVIDER_REGISTRY[id];
+        providers[id] = {
+          apiKey: d[cfg.keyField] || '',
+          model: d[cfg.modelField] || cfg.defaultModel
+        };
+      }
+      resolve({ providers, providerOrder: normalizeProviderOrder(d.providerOrder) });
+    })
   );
 }
 
@@ -91,7 +96,14 @@ async function fetchWikipediaData(title, lang = 'en') {
   };
 }
 
-async function callGemini(apiKey, model, systemInstruction, userContent) {
+// ─── Provider adapters ──────────────────────────────────────────────────────
+// One adapter per API *shape*, not per provider. Each exposes:
+//   call(cfg, apiKey, model, systemInstruction, userContent) -> parsed JSON object
+//   health(cfg, apiKey) -> boolean (cheap auth/reachability probe, not a real check)
+// The registry in providers.js maps each provider to one of these by `adapter`.
+
+// Gemini's bespoke shape: ?key= query param + system_instruction / contents.
+async function callGemini(cfg, apiKey, model, systemInstruction, userContent) {
   const resp = await fetch(`${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -103,16 +115,17 @@ async function callGemini(apiKey, model, systemInstruction, userContent) {
   });
 
   const data = await resp.json();
-  if (!resp.ok) throw new Error(data.error?.message || `Gemini API error (HTTP ${resp.status})`);
+  if (!resp.ok) throw new Error(data.error?.message || `${cfg.label} error (HTTP ${resp.status})`);
 
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
   return JSON.parse(text);
 }
 
-// Groq's API is OpenAI-compatible: Bearer auth, messages array, response_format
-// instead of Gemini's ?key= param + system_instruction shape.
-async function callGroq(apiKey, model, systemInstruction, userContent) {
-  const resp = await fetch(GROQ_BASE, {
+// OpenAI-compatible shape: Bearer auth, messages array, response_format. Serves Groq,
+// OpenAI, OpenRouter, and any other provider exposing the same /chat/completions API —
+// only cfg.baseUrl differs.
+async function callOpenAICompatible(cfg, apiKey, model, systemInstruction, userContent) {
+  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -130,31 +143,35 @@ async function callGroq(apiKey, model, systemInstruction, userContent) {
   });
 
   const data = await resp.json();
-  if (!resp.ok) throw new Error(data.error?.message || `Groq API error (HTTP ${resp.status})`);
+  if (!resp.ok) throw new Error(data.error?.message || `${cfg.label} error (HTTP ${resp.status})`);
 
   const text = data.choices?.[0]?.message?.content || '{}';
   return JSON.parse(text);
 }
 
-const CALL_FNS = { gemini: callGemini, groq: callGroq };
+const ADAPTERS = {
+  gemini: {
+    call: callGemini,
+    health: (cfg, apiKey) => fetch(`${GEMINI_BASE}?key=${apiKey}`).then(r => r.ok)
+  },
+  openai: {
+    call: callOpenAICompatible,
+    health: (cfg, apiKey) =>
+      fetch(`${cfg.baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } }).then(r => r.ok)
+  }
+};
 
-// Lightweight, provider-supplied health checks (not a real policy-check call) used to
-// decide which configured provider is actually reachable/authorized right now, so we
-// don't burn a full 6-policy run against a provider that's just going to fail partway through.
-async function checkProviderHealth(provider, apiKey) {
+const adapterFor = id => ADAPTERS[PROVIDER_REGISTRY[id].adapter];
+
+// Lightweight health check (not a real policy-check call) used to decide which configured
+// provider is actually reachable/authorized right now, so we don't burn a full 6-policy run
+// against a provider that's just going to fail partway through.
+async function checkProviderHealth(id, apiKey) {
   try {
-    if (provider === 'gemini') {
-      const resp = await fetch(`${GEMINI_BASE}?key=${apiKey}`);
-      return resp.ok;
-    }
-    if (provider === 'groq') {
-      const resp = await fetch(GROQ_MODELS_URL, { headers: { Authorization: `Bearer ${apiKey}` } });
-      return resp.ok;
-    }
+    return await adapterFor(id).health(PROVIDER_REGISTRY[id], apiKey);
   } catch {
     return false;
   }
-  return false;
 }
 
 // Walks the user's configured provider order, skipping providers with no key, and
@@ -162,23 +179,20 @@ async function checkProviderHealth(provider, apiKey) {
 // provider that was tried and why it was skipped/failed, so a clear error/fallback
 // message can be shown if needed.
 async function pickActiveProvider(settings) {
-  const keysByProvider = { gemini: settings.apiKey, groq: settings.groqApiKey };
-  const modelByProvider = { gemini: settings.model, groq: settings.groqModel };
   const attempts = [];
 
-  for (const provider of settings.providerOrder) {
-    const apiKey = keysByProvider[provider];
+  for (const id of settings.providerOrder) {
+    const { apiKey, model } = settings.providers[id];
     if (!apiKey) {
       // Skipped, not failed — a provider the user simply never configured shouldn't
       // count as a fallback event.
-      attempts.push({ provider, reason: 'no API key configured', skipped: true });
+      attempts.push({ provider: id, reason: 'no API key configured', skipped: true });
       continue;
     }
-    const healthy = await checkProviderHealth(provider, apiKey);
-    if (healthy) {
-      return { provider, apiKey, model: modelByProvider[provider], attempts };
+    if (await checkProviderHealth(id, apiKey)) {
+      return { provider: id, apiKey, model, attempts };
     }
-    attempts.push({ provider, reason: 'API key check failed', skipped: false });
+    attempts.push({ provider: id, reason: 'API key check failed', skipped: false });
   }
   return { provider: null, apiKey: null, model: null, attempts };
 }
@@ -263,7 +277,7 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
     const detail = attempts.map(a => `${a.provider}: ${a.reason}`).join('; ') || 'no providers configured';
     await saveAnalysis({
       status: 'error', title, tabUrl,
-      error: `No working AI provider available. Add a valid Google Gemini or Groq API key in Settings. (${detail})`
+      error: `No working AI provider available. Add a valid API key for one of the supported providers in Settings. (${detail})`
     });
     return;
   }
@@ -297,12 +311,13 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       return results;
     });
 
-    const callFn = CALL_FNS[provider];
+    const callFn = adapterFor(provider).call;
+    const cfg = PROVIDER_REGISTRY[provider];
 
     for (const key of policyKeys) {
       const policy = POLICIES[key];
       try {
-        const result = await callFn(apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
+        const result = await callFn(cfg, apiKey, model, buildSystemPrompt(policy), buildUserPrompt(policy, wikiData.text));
         st.policyResults[key] = { ...result, success: true };
         st.progress.checks[key] = 'done';
       } catch (e) {
@@ -324,6 +339,9 @@ async function runAnalysis(title, tabUrl, lang = 'en') {
       provider,
       model,
       usedFallback,
+      // Higher-priority providers that were skipped/failed before landing on `provider`,
+      // so the report can explain *why* it fell back.
+      providerAttempts: attempts,
       overallScore,
       policyResults: st.policyResults,
       sections: wikiData.sections,
